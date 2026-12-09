@@ -511,3 +511,20 @@ endif()
 
     ADD_SUBDIRECTORY(common_test_framework/library/common_test_utility_lib)
     ADD_SUBDIRECTORY(library/spdm_responder_conformance_test_lib)
+
+# Test application for a Responder behind USB bulk endpoints (Windows, WinUSB).
+# It needs the libspdm libraries of a Requester, which the test library alone
+# does not build.
+if(CMAKE_SYSTEM_NAME MATCHES "Windows")
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/library/spdm_common_lib out/spdm_common_lib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/library/spdm_requester_lib out/spdm_requester_lib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/library/spdm_secured_message_lib out/spdm_secured_message_lib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/library/spdm_crypt_lib out/spdm_crypt_lib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/os_stub/spdm_device_secret_lib_null out/spdm_device_secret_lib_null.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/os_stub/memlib out/memlib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/os_stub/debuglib_null out/debuglib_null.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/os_stub/malloclib out/malloclib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/os_stub/rnglib out/rnglib.out)
+    ADD_SUBDIRECTORY(${LIBSPDM_DIR}/os_stub/platform_lib out/platform_lib.out)
+    ADD_SUBDIRECTORY(spdm_usb_validator)
+endif()

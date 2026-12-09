@@ -116,6 +116,10 @@ The test case implementation supports the following transport binding by default
 
    PCI Express Base Specification Revision 6.0 (version [1.0](https://members.pcisig.com/wg/PCI-SIG/document/16609))
 
+### Test Application for USB
+
+   [spdm_usb_validator](spdm_usb_validator/README.md) runs the test suite against a Responder behind USB bulk endpoints (Windows, WinUSB; work in progress).
+
 ### Test Integration
 
    The test suite header file is [spdm_responder_conformance_test_lib.h](https://github.com/DMTF/SPDM-Responder-Validator/blob/master/include/library/spdm_responder_conformance_test_lib.h).
