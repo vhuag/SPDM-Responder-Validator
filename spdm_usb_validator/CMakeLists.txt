@@ -10,6 +10,7 @@ INCLUDE_DIRECTORIES(${LIBSPDM_DIR}/include
 
 SET(src_spdm_usb_validator
     spdm_usb_validator.c
+    tag_transport.c
     usb_link_winusb.c
 )
 

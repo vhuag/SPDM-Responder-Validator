@@ -17,15 +17,22 @@
  *
  * Both prefixes are given on the command line and may be empty. A response
  * that does not start with the response prefix is a failed receive; a device
- * that puts a status there reports its errors that way. */
+ * that puts a status there reports its errors that way.
+ *
+ * What follows the prefix is one of two things. Without tags it is the SPDM
+ * message itself, and no session can be tested. With tags (tag_transport.h)
+ * it is a tag byte and then the SPDM message or, in a session, the secured
+ * message. */
 
 #include "library/spdm_requester_lib.h"
 #include "library/spdm_responder_conformance_test_lib.h"
 #include "usb_link.h"
+#include "tag_transport.h"
 
 #define MAX_PREFIX 16
 #define MAX_MESSAGE_LIMIT 0x10000
-#define DEFAULT_MAX_MESSAGE 0x1200
+#define DEFAULT_TRANSFER_SIZE 0x1200
+#define DEFAULT_MAX_MESSAGE 0x3000
 #define TEST_LOG "test.log"
 
 typedef struct {
@@ -35,14 +42,21 @@ typedef struct {
 
 static prefix_t m_request_prefix;
 static prefix_t m_response_prefix;
+/* Largest SPDM message; one longer than m_transfer_size travels in chunks. */
 static uint32_t m_max_message = DEFAULT_MAX_MESSAGE;
+/* Largest SPDM message, or chunk of one, in a transfer. */
+static uint32_t m_transfer_size = DEFAULT_TRANSFER_SIZE;
+/* What the transport adds around it. */
+static uint32_t m_overhead;
+static bool m_use_tags;
 static bool m_trace;
 static bool m_reply_owed;
 static unsigned m_round_trips;
 
-static uint8_t m_sender_buffer[MAX_MESSAGE_LIMIT];
-static uint8_t m_receiver_buffer[MAX_MESSAGE_LIMIT];
-static uint8_t m_frame[MAX_PREFIX + MAX_MESSAGE_LIMIT];
+#define BUFFER_SIZE (MAX_MESSAGE_LIMIT + TAG_TRANSPORT_HEADER_SIZE + TAG_TRANSPORT_TAIL_SIZE)
+static uint8_t m_sender_buffer[BUFFER_SIZE];
+static uint8_t m_receiver_buffer[BUFFER_SIZE];
+static uint8_t m_frame[MAX_PREFIX + BUFFER_SIZE];
 
 static void trace(const char *direction, const uint8_t *data, size_t size)
 {
@@ -65,7 +79,7 @@ static libspdm_return_t device_send(void *context, size_t message_size, const vo
 
     (void)context;
     (void)timeout;
-    if (message_size > m_max_message) {
+    if (message_size > m_transfer_size + m_overhead) {
         return LIBSPDM_STATUS_SEND_FAIL;
     }
     /* A response nobody read would be taken for the answer to this request. */
@@ -101,7 +115,7 @@ static libspdm_return_t device_receive(void *context, size_t *message_size, void
         return LIBSPDM_STATUS_RECEIVE_FAIL;
     }
     size -= m_response_prefix.size;
-    if (size > m_max_message) {
+    if (size > m_transfer_size + m_overhead) {
         return LIBSPDM_STATUS_RECEIVE_FAIL;
     }
     memcpy(*message, m_frame + m_response_prefix.size, size);
@@ -131,8 +145,8 @@ static void release_buffer(void *context, const void *buffer)
     (void)buffer;
 }
 
-/* The SPDM message is the transfer payload as it is. A secured message would
- * need a framing of its own, which this program does not define yet. */
+/* Without tags: the SPDM message is the transfer payload as it is, and there
+ * is no way to mark a secured message. */
 static libspdm_return_t transport_encode(void *context, const uint32_t *session_id,
                                          bool is_app_message, bool is_request_message,
                                          size_t message_size, void *message,
@@ -203,7 +217,13 @@ static void usage(void)
         "  --request-prefix <hex>    bytes sent before each SPDM request (default none)\n"
         "  --response-prefix <hex>   bytes a response starts with, removed before the\n"
         "                            SPDM response; anything else is a failed receive\n"
-        "  --max-message <hex>       largest SPDM message in bytes (default 1200)\n"
+        "  --plain-tag <hex>         one byte before each SPDM message, after the prefix\n"
+        "  --secured-tag <hex>       the same before a secured message; give both tags\n"
+        "                            to test sessions (default: no tags, no sessions)\n"
+        "  --transfer-size <hex>     largest SPDM message, or chunk, in one transfer\n"
+        "                            (default 1200)\n"
+        "  --max-message <hex>       largest SPDM message, sent in chunks when it is\n"
+        "                            longer than the transfer size (default 3000)\n"
         "  --timeout-ms <decimal>    per transfer (default 5000)\n"
         "  --group <decimal>         run only this test group; may be repeated\n"
         "  --trace                   print each message\n"
@@ -251,6 +271,12 @@ int main(int argc, char *argv[])
     size_t group_count = 0;
     bool have_vid = false;
     bool have_pid = false;
+    bool have_plain_tag = false;
+    bool have_secured_tag = false;
+    uint8_t plain_tag = 0;
+    uint8_t secured_tag = 0;
+    uint32_t header_size = 0;
+    uint32_t tail_size = 0;
     unsigned long number;
     void *context;
     void *scratch;
@@ -299,6 +325,17 @@ int main(int argc, char *argv[])
             good = parse_prefix(value, &m_request_prefix);
         } else if (strcmp(option, "--response-prefix") == 0) {
             good = parse_prefix(value, &m_response_prefix);
+        } else if (strcmp(option, "--plain-tag") == 0) {
+            good = parse_number(value, 0xFF, &number);
+            plain_tag = (uint8_t)number;
+            have_plain_tag = true;
+        } else if (strcmp(option, "--secured-tag") == 0) {
+            good = parse_number(value, 0xFF, &number);
+            secured_tag = (uint8_t)number;
+            have_secured_tag = true;
+        } else if (strcmp(option, "--transfer-size") == 0) {
+            good = parse_number(value, MAX_MESSAGE_LIMIT, &number) && number >= 0x40;
+            m_transfer_size = (uint32_t)number;
         } else if (strcmp(option, "--max-message") == 0) {
             good = parse_number(value, MAX_MESSAGE_LIMIT, &number) && number >= 0x40;
             m_max_message = (uint32_t)number;
@@ -328,6 +365,20 @@ int main(int argc, char *argv[])
         usage();
         return 2;
     }
+    if (have_plain_tag != have_secured_tag || (have_plain_tag && plain_tag == secured_tag)) {
+        printf("give both --plain-tag and --secured-tag, with different values\n");
+        return 2;
+    }
+    if (m_max_message < m_transfer_size) {
+        m_max_message = m_transfer_size;
+    }
+    m_use_tags = have_plain_tag;
+    if (m_use_tags) {
+        tag_transport_set_tags(plain_tag, secured_tag);
+        header_size = TAG_TRANSPORT_HEADER_SIZE;
+        tail_size = TAG_TRANSPORT_TAIL_SIZE;
+    }
+    m_overhead = header_size + tail_size;
     m_group_configs[group_count].group_id = COMMON_TEST_ID_END;
 
     if (!usb_link_open(&link)) {
@@ -342,11 +393,12 @@ int main(int argc, char *argv[])
         return 3;
     }
     libspdm_register_device_io_func(context, device_send, device_receive);
-    libspdm_register_transport_layer_func(context, m_max_message, 0, 0, transport_encode,
-                                          transport_decode);
-    libspdm_register_device_buffer_func(context, m_max_message, m_max_message,
-                                        acquire_sender_buffer, release_buffer,
-                                        acquire_receiver_buffer, release_buffer);
+    libspdm_register_transport_layer_func(context, m_max_message, header_size, tail_size,
+                                          m_use_tags ? tag_transport_encode : transport_encode,
+                                          m_use_tags ? tag_transport_decode : transport_decode);
+    libspdm_register_device_buffer_func(context, m_transfer_size + m_overhead,
+                                        m_transfer_size + m_overhead, acquire_sender_buffer,
+                                        release_buffer, acquire_receiver_buffer, release_buffer);
     scratch_size = libspdm_get_sizeof_required_scratch_buffer(context);
     scratch = malloc(scratch_size);
     if (scratch == NULL) {
