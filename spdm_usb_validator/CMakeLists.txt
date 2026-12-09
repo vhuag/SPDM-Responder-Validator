@@ -14,6 +14,17 @@ SET(src_spdm_usb_validator
     usb_link_winusb.c
 )
 
+# The top-level file links every program with the debug DLL C runtime, which only a
+# PC with Visual Studio has. For a program that is copied to another PC, configure with
+#   -DSPDM_USB_VALIDATOR_STATIC_CRT=ON -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+#   -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+# so that every library is compiled for the static C runtime and this program links it.
+OPTION(SPDM_USB_VALIDATOR_STATIC_CRT "Link spdm_usb_validator with the static C runtime" OFF)
+if(SPDM_USB_VALIDATOR_STATIC_CRT AND MSVC)
+    SET(CMAKE_EXE_LINKER_FLAGS "/NOLOGO /SUBSYSTEM:CONSOLE /MAP /OPT:REF")
+    SET(CMAKE_C_STANDARD_LIBRARIES "Kernel32.lib User32.lib Advapi32.lib")
+endif()
+
 ADD_EXECUTABLE(spdm_usb_validator ${src_spdm_usb_validator})
 
 TARGET_LINK_LIBRARIES(spdm_usb_validator

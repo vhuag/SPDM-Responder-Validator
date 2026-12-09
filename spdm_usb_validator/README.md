@@ -63,6 +63,14 @@ nmake
 
 The program is `build\bin\spdm_usb_validator.exe`.
 
+The build above links the debug DLL C runtime, as every program of this
+repository does, so it runs only on a PC with Visual Studio. For a program that
+can be copied to another PC, add these to the `cmake` command line:
+
+```
+-DSPDM_USB_VALIDATOR_STATIC_CRT=ON -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+```
+
 ## Run
 
 ```
